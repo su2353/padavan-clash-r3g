@@ -20,12 +20,92 @@ jobs:
             gettext gperf help2man libtool libtool-bin libltdl-dev cmake \
             pkg-config texinfo zlib1g-dev libgmp-dev libmpfr-dev libmpc-dev \
             libncurses5-dev liblzma-dev libssl-dev libelf-dev \
-            libxml-parser-perl python3 python3-docutils lzma squashfs-tools
+            libxml-parser-perl python3 python3-docutils lzma squashfs-tools jq
 
       - name: Checkout padavan-clash-r3g
         uses: actions/checkout@v4
         with:
           path: padavan-clash-r3g
+
+      - name: Update mihomo core and MetaCubeXD UI to latest
+        working-directory: padavan-clash-r3g
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # 1. Download latest UPX for modern Go binaries
+          UPX_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/upx/upx/releases/latest \
+            | jq -r '.assets[] | select(.name | test("amd64_linux\\.tar\\.xz$")) | .browser_download_url' | head -n1)
+          echo "Downloading UPX: $UPX_URL"
+          curl -fsSL "$UPX_URL" -o /tmp/upx.tar.xz
+          tar -xf /tmp/upx.tar.xz -C /tmp
+          UPX_BIN=$(find /tmp -maxdepth 2 -type f -name upx | head -n1)
+          chmod +x "$UPX_BIN"
+          "$UPX_BIN" --version | head -n1
+
+          # 2. Download latest mihomo (linux-mipsle-softfloat)
+          MIHOMO_JSON=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/MetaCubeX/mihomo/releases/latest)
+          MIHOMO_TAG=$(echo "$MIHOMO_JSON" | jq -r '.tag_name')
+          MIHOMO_URL=$(echo "$MIHOMO_JSON" \
+            | jq -r '.assets[] | select(.name | test("^mihomo-linux-mipsle-softfloat-v[0-9].*\\.gz$")) | .browser_download_url' | head -n1)
+          echo "Latest mihomo: $MIHOMO_TAG ($MIHOMO_URL)"
+          curl -fsSL "$MIHOMO_URL" -o /tmp/mihomo.gz
+          gzip -df /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+          echo "Uncompressed mihomo size: $(du -h /tmp/mihomo | cut -f1)"
+          "$UPX_BIN" --best --lzma /tmp/mihomo
+          "$UPX_BIN" -t /tmp/mihomo
+          echo "UPX compressed mihomo size: $(du -h /tmp/mihomo | cut -f1)"
+          mv -f /tmp/mihomo payload/mihomo
+
+          # 3. Replace obsolete classic clash binary with wrapper to mihomo to save flash space
+          cat <<'EOF' > payload/clash
+          #!/bin/sh
+          exec /usr/bin/mihomo "$@"
+          EOF
+          chmod +x payload/clash
+
+          # 4. Patch clash-ctl to export SAFE_PATHS for mihomo v1.19+ external-ui (/www2/ui)
+          python3 - <<'PYEOF'
+          p = "payload/clash-ctl"
+          s = open(p).read()
+          if "SAFE_PATHS" not in s:
+              lines = s.splitlines(True)
+              if lines and lines[0].startswith("#!"):
+                  lines.insert(1, 'export SAFE_PATHS="/www2/ui:/etc/storage/clash:/tmp"\n')
+              else:
+                  lines.insert(0, 'export SAFE_PATHS="/www2/ui:/etc/storage/clash:/tmp"\n')
+              s = "".join(lines)
+          s = s.replace("已内置(yacd)", "已内置(metacubexd)")
+          open(p, "w").write(s)
+          PYEOF
+          chmod +x payload/clash-ctl
+
+          # 5. Update Web UI to latest MetaCubeXD (gh-pages static build)
+          curl -fsSL "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip" -o /tmp/metacubexd.zip
+          rm -rf /tmp/metacubexd-extract
+          unzip -q /tmp/metacubexd.zip -d /tmp/metacubexd-extract
+          UI_SRC=$(find /tmp/metacubexd-extract -mindepth 1 -maxdepth 1 -type d | head -n1)
+          test -f "$UI_SRC/index.html"
+          rm -rf payload/yacd-ui
+          mv "$UI_SRC" payload/yacd-ui
+          echo "Updated UI size: $(du -sh payload/yacd-ui | cut -f1)"
+
+          # Update panel.html label
+          sed -i 's/yacd 面板/MetaCubeXD 面板/g' payload/panel.html || true
+
+          # Save build metadata
+          mkdir -p images
+          {
+            echo "mihomo_version=${MIHOMO_TAG}"
+            echo "mihomo_upx_size=$(ls -lh payload/mihomo | awk '{print $5}')"
+            echo "web_ui=MetaCubeXD (gh-pages latest)"
+            echo "build_date=$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          } > images/BUILD_INFO.txt
+          cat images/BUILD_INFO.txt
 
       - name: Clone hanwckf/rt-n56u
         run: |
@@ -51,10 +131,15 @@ jobs:
         run: |
           chmod +x build.sh
           bash build.sh
+          ls -lh images/*.trx >> images/BUILD_INFO.txt
+          sha256sum images/*.trx >> images/BUILD_INFO.txt
+          cat images/BUILD_INFO.txt
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MI-R3G-Padavan-Clash
-          path: padavan-clash-r3g/images/*.trx
+          name: MI-R3G-Padavan-Mihomo-Latest
+          path: |
+            padavan-clash-r3g/images/*.trx
+            padavan-clash-r3g/images/BUILD_INFO.txt
           if-no-files-found: error
