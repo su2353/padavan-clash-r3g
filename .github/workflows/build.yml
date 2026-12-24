@@ -6,15 +6,21 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    container: ubuntu:20.04
     steps:
       - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            autoconf automake autopoint bison build-essential flex gawk gettext \
-            git gperf libtool pkg-config zlib1g-dev libgmp-dev libmpfr-dev \
-            libmpc-dev texinfo python3 bc dos2unix unzip wget curl cpio \
-            squashfs-tools lzma liblzma-dev libxml-parser-perl file rsync
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git curl wget unzip xz-utils bzip2 tar cpio \
+            rsync file bc xxd dos2unix patch fakeroot sudo kmod locales \
+            build-essential autoconf automake autopoint bison flex gawk \
+            gettext gperf help2man libtool libtool-bin libltdl-dev cmake \
+            pkg-config texinfo zlib1g-dev libgmp-dev libmpfr-dev libmpc-dev \
+            libncurses5-dev liblzma-dev libssl-dev libelf-dev \
+            libxml-parser-perl python3 python3-docutils lzma squashfs-tools
 
       - name: Checkout padavan-clash-r3g
         uses: actions/checkout@v4
@@ -23,24 +29,25 @@ jobs:
 
       - name: Clone hanwckf/rt-n56u
         run: |
-          git clone --depth=1 https://github.com/hanwckf/rt-n56u.git rt-n56u
+          git clone --depth=1 https://github.com/hanwckf/rt-n56u.git "$GITHUB_WORKSPACE/rt-n56u"
+          mkdir -p /opt
+          ln -sfn "$GITHUB_WORKSPACE/rt-n56u" /opt/rt-n56u
 
-      - name: Cache mipsel toolchain
-        id: cache-toolchain
-        uses: actions/cache@v4
-        with:
-          path: rt-n56u/toolchain-mipsel
-          key: rt-n56u-toolchain-mipsel-${{ runner.os }}
-
-      - name: Build toolchain (first run only)
-        if: steps.cache-toolchain.outputs.cache-hit != 'true'
-        working-directory: rt-n56u/trunk
+      - name: Download prebuilt mipsel toolchain
+        working-directory: rt-n56u/toolchain-mipsel
         run: |
-          chmod +x build_toolchain
-          ./build_toolchain
+          sh dl_toolchain.sh
+          test -x toolchain-3.4.x/bin/mipsel-linux-uclibc-gcc
+          ./toolchain-3.4.x/bin/mipsel-linux-uclibc-gcc --version | head -1
 
       - name: Build firmware
         working-directory: padavan-clash-r3g
+        env:
+          RT: ${{ github.workspace }}/rt-n56u/trunk
+          PAYLOAD: ${{ github.workspace }}/padavan-clash-r3g/payload
+          PF: ${{ github.workspace }}/padavan-clash-r3g/dev.pseudo
+          FORCE_UNSAFE_CONFIGURE: "1"
+          LANG: C.UTF-8
         run: |
           chmod +x build.sh
           bash build.sh
@@ -49,6 +56,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MI-R3G-Padavan-Clash
-          path: |
-            padavan-clash-r3g/images/*.trx
-            rt-n56u/trunk/images/*.trx
+          path: padavan-clash-r3g/images/*.trx
+          if-no-files-found: error
