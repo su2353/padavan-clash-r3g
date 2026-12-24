@@ -1,0 +1,54 @@
+name: Build MI-R3G Padavan (Clash/mihomo)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake autopoint bison build-essential flex gawk gettext \
+            git gperf libtool pkg-config zlib1g-dev libgmp-dev libmpfr-dev \
+            libmpc-dev texinfo python3 bc dos2unix unzip wget curl cpio \
+            squashfs-tools lzma liblzma-dev libxml-parser-perl file rsync
+
+      - name: Checkout padavan-clash-r3g
+        uses: actions/checkout@v4
+        with:
+          path: padavan-clash-r3g
+
+      - name: Clone hanwckf/rt-n56u
+        run: |
+          git clone --depth=1 -b trunk https://github.com/hanwckf/rt-n56u.git rt-n56u
+
+      - name: Cache mipsel toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: rt-n56u/toolchain-mipsel
+          key: rt-n56u-toolchain-mipsel-${{ runner.os }}
+
+      - name: Build toolchain (first run only)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        working-directory: rt-n56u/trunk
+        run: |
+          chmod +x build_toolchain
+          ./build_toolchain
+
+      - name: Build firmware
+        working-directory: padavan-clash-r3g
+        run: |
+          chmod +x build.sh
+          bash build.sh
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MI-R3G-Padavan-Clash
+          path: |
+            padavan-clash-r3g/images/*.trx
+            rt-n56u/trunk/images/*.trx
