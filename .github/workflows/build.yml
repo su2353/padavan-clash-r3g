@@ -7,6 +7,9 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     container: ubuntu:20.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Install build dependencies
         env:
@@ -37,20 +40,23 @@ jobs:
           # 1. Download latest UPX for modern Go binaries
           UPX_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/upx/upx/releases/latest \
-            | jq -r '.assets[] | select(.name | test("amd64_linux\\.tar\\.xz$")) | .browser_download_url' | head -n1)
+            | jq -r '[.assets[] | select(.name | test("amd64_linux\\.tar\\.xz$")) | .browser_download_url][0] // empty')
+          test -n "$UPX_URL"
           echo "Downloading UPX: $UPX_URL"
           curl -fsSL "$UPX_URL" -o /tmp/upx.tar.xz
           tar -xf /tmp/upx.tar.xz -C /tmp
-          UPX_BIN=$(find /tmp -maxdepth 2 -type f -name upx | head -n1)
+          UPX_BIN=$(find /tmp -maxdepth 2 -type f -name upx -print -quit)
+          test -n "$UPX_BIN"
           chmod +x "$UPX_BIN"
-          "$UPX_BIN" --version | head -n1
+          "$UPX_BIN" --version | head -n1 || true
 
           # 2. Download latest mihomo (linux-mipsle-softfloat)
           MIHOMO_JSON=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/MetaCubeX/mihomo/releases/latest)
           MIHOMO_TAG=$(echo "$MIHOMO_JSON" | jq -r '.tag_name')
           MIHOMO_URL=$(echo "$MIHOMO_JSON" \
-            | jq -r '.assets[] | select(.name | test("^mihomo-linux-mipsle-softfloat-v[0-9].*\\.gz$")) | .browser_download_url' | head -n1)
+            | jq -r '[.assets[] | select(.name | test("^mihomo-linux-mipsle-softfloat-v[0-9].*\\.gz$")) | .browser_download_url][0] // empty')
+          test -n "$MIHOMO_URL"
           echo "Latest mihomo: $MIHOMO_TAG ($MIHOMO_URL)"
           curl -fsSL "$MIHOMO_URL" -o /tmp/mihomo.gz
           gzip -df /tmp/mihomo.gz
@@ -88,7 +94,7 @@ jobs:
           curl -fsSL "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip" -o /tmp/metacubexd.zip
           rm -rf /tmp/metacubexd-extract
           unzip -q /tmp/metacubexd.zip -d /tmp/metacubexd-extract
-          UI_SRC=$(find /tmp/metacubexd-extract -mindepth 1 -maxdepth 1 -type d | head -n1)
+          UI_SRC=$(find /tmp/metacubexd-extract -mindepth 1 -maxdepth 1 -type d -print -quit)
           test -f "$UI_SRC/index.html"
           rm -rf payload/yacd-ui
           mv "$UI_SRC" payload/yacd-ui
@@ -118,7 +124,7 @@ jobs:
         run: |
           sh dl_toolchain.sh
           test -x toolchain-3.4.x/bin/mipsel-linux-uclibc-gcc
-          ./toolchain-3.4.x/bin/mipsel-linux-uclibc-gcc --version | head -1
+          ./toolchain-3.4.x/bin/mipsel-linux-uclibc-gcc --version | head -n1 || true
 
       - name: Build firmware
         working-directory: padavan-clash-r3g
