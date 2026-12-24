@@ -23,7 +23,7 @@ jobs:
 
       - name: Clone hanwckf/rt-n56u
         run: |
-          git clone --depth=1 -b trunk https://github.com/hanwckf/rt-n56u.git rt-n56u
+          git clone --depth=1 https://github.com/hanwckf/rt-n56u.git rt-n56u
 
       - name: Cache mipsel toolchain
         id: cache-toolchain
